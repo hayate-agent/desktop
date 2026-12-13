@@ -1,0 +1,10 @@
+node_modules/
+.cache/
+dist/
+*.log
+.env
+.env.*
+playwright-report/
+test-results/
+.venv-speech/
+__pycache__/

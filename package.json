@@ -1,0 +1,19 @@
+{
+  "name": "hayate-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "pack:linux": "node pack-linux.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  },
+  "optionalDependencies": {
+    "node-linux-x64": "22.23.5"
+  },
+  "dependencies": {
+    "@hayate-agent/sdk": "https://codeload.github.com/hayate-agent/sdk/tar.gz/3a6eb556155aa1f737b033aab8d396741948452a"
+  }
+}
