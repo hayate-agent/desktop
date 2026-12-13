@@ -38,19 +38,19 @@ export async function startLocal({ home, root = resolve(import.meta.dirname, '..
     });
     const { origin, key } = backend;
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !key) throw Error('Invalid local API');
-    const client = createClient(async (path, body) => {
+    const request = async (path, body) => {
       const response = await fetch(origin + path, {
         headers: { 'X-Hayate-Desktop': key, ...(body ? { Origin: origin, 'X-Hayate-WebUI': '1', 'Content-Type': 'application/json' } : {}) },
         ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(body ? 90000 : 10000) });
       if (!response.ok) throw Error(`Local workspace unavailable (${response.status})`);
       return response.json();
-    });
-    const workspace = await client.workspace();
+    };
+    const workspace = await createClient(request).workspace();
     if (workspace.capabilities.workspaces !== 1) throw Error('Workspace plugin missing');
     await workspace.state();
     running = true;
     exited.then(() => { if (running) { void stop(); onExit(); } });
-    return { stop, workspace };
+    return { stop, workspace, request };
   } catch (e) { await stop(); throw e; }
   finally { clearTimeout(timer); }
 }

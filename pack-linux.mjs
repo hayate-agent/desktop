@@ -1,6 +1,6 @@
 // Build from source snapshots, never from an existing agent profile or stale dist.
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
@@ -27,8 +27,14 @@ try {
   await cp(join(here, 'node_modules/node-linux-x64/LICENSE'), join(resources, 'NODE-LICENSE'));
   const base = ['package.json', 'package-lock.json', 'LICENSE'];
   const core = await snapshot('core', [...base, 'src', 'scripts', 'third_party', 'plugins.lock.json', 'plugin-assets.lock.json', 'tsconfig.json']);
-  await snapshot('webui', ['dashboard/public/icon-512.png', 'LICENSE']);
-  await snapshot('desktop', ['main.mjs', 'runtime.mjs', 'providers.mjs', 'login.mjs', 'ui', 'LICENSE']);
+  const web = await snapshot('webui', [...base, 'dashboard', 'scripts']);
+  npm(web, 'ci', '--allow-remote=root', '--ignore-scripts', '--no-audit', '--no-fund');
+  npm(web, 'run', 'build');
+  const keep = ['mermaid.html', 'chat-renderer.js', 'chat-renderer.js.LEGAL.txt', 'dashboard.js', 'components.css', 'chat-output.css', 'app-sandbox', 'app-sandbox.html'];
+  for (const name of await readdir(join(web, 'dist/public'))) if (!keep.includes(name)) await rm(join(web, 'dist/public', name), { recursive: true });
+  await Promise.all(['scripts','node_modules','dashboard'].map(name => rm(join(web, name), { recursive: true })));
+  await snapshot('webui', ['dashboard/public/icon-512.png']);
+  await snapshot('desktop', ['main.mjs', 'runtime.mjs', 'providers.mjs', 'login.mjs', 'speech.mjs', 'ui', 'LICENSE']);
   await cp(join(here, 'node_modules/@hayate-agent/sdk'), join(app, 'node_modules/@hayate-agent/sdk'), { recursive: true });
   npm(core, 'ci', '--ignore-scripts', '--no-audit', '--no-fund');
   npm(core, 'run', 'build');
