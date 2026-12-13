@@ -27,15 +27,13 @@ try {
   await cp(join(here, 'node_modules/node-linux-x64/LICENSE'), join(resources, 'NODE-LICENSE'));
   const base = ['package.json', 'package-lock.json', 'LICENSE'];
   const core = await snapshot('core', [...base, 'src', 'scripts', 'third_party', 'plugins.lock.json', 'plugin-assets.lock.json', 'tsconfig.json']);
-  const web = await snapshot('webui', [...base, 'dashboard', 'scripts', 'server']);
-  await snapshot('desktop', ['main.mjs', 'runtime.mjs', 'LICENSE']);
+  await snapshot('webui', ['dashboard/public/icon-512.png', 'LICENSE']);
+  await snapshot('desktop', ['main.mjs', 'runtime.mjs', 'providers.mjs', 'login.mjs', 'ui', 'LICENSE']);
   await cp(join(here, 'node_modules/@hayate-agent/sdk'), join(app, 'node_modules/@hayate-agent/sdk'), { recursive: true });
-  for (const dir of [core, web]) {
-    npm(dir, 'ci', '--allow-remote=root', '--ignore-scripts', '--no-audit', '--no-fund');
-    npm(dir, 'run', 'build');
-    npm(dir, 'prune', '--allow-remote=root', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund');
-    await rm(join(dir, 'scripts'), { recursive: true });
-  }
+  npm(core, 'ci', '--ignore-scripts', '--no-audit', '--no-fund');
+  npm(core, 'run', 'build');
+  npm(core, 'prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund');
+  await rm(join(core, 'scripts'), { recursive: true });
   await rm(join(core, 'src'), { recursive: true });
   await rm(join(core, 'third_party'), { recursive: true });
   const plugins = await snapshot('plugins', ['LICENSE']);
