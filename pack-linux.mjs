@@ -1,6 +1,6 @@
 // Build from source snapshots, never from an existing agent profile or stale dist.
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
@@ -50,6 +50,14 @@ try {
   npm(join(plugins, 'workspace'), 'ci', '--ignore-scripts', '--omit=dev', '--no-fund', '--no-audit');
   await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'hayate-desktop', version: '0.1.0', main: 'desktop/main.mjs' }));
   await writeFile(join(root, 'hayate-agent'), `#!/bin/sh\nbase=$(dirname "$(readlink -f "$0")")/resources\nexport PATH="$base:$PATH"\nexec "$base/node" "$base/app/core/dist/launcher.js" "$@"\n`, { mode: 0o755 });
+  // Desktop and WebUI are published independently. An older WebUI can build
+  // successfully without exporting the renderer that the desktop imports.
+  const required = [...keep.filter(name => name !== 'app-sandbox' && !name.endsWith('.LEGAL.txt')),
+    ...['frame.js', 'tailwind.js', 'mermaid.min.js', 'mermaid-frame.js'].map(name => `app-sandbox/${name}`)];
+  for (const name of required) {
+    const asset = await stat(join(web, 'dist/public', name)).catch(() => null);
+    if (!asset?.isFile() || !asset.size) throw Error(`Missing desktop asset ${name}. Build with a compatible WebUI checkout.`);
+  }
   const archive = join(output, 'hayate-linux-x64.tar.gz');
   run(build, 'tar', '-czf', archive + '.tmp', 'Hayate');
   await rename(archive + '.tmp', archive);
