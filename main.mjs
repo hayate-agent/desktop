@@ -4,6 +4,7 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
 import { available, transcribe } from './speech.mjs';
+import { updater } from './updates.mjs';
 import { startLocal } from './runtime.mjs';
 import { discover, profiles, inspect } from './providers.mjs';
 import { connect, serverOrigin } from '@hayate-agent/sdk/http';
@@ -26,7 +27,22 @@ async function serve(request) {
   return new Response(await readFile(join(import.meta.dirname, folder, name)), { headers });
 }
 const dir = app.getPath('userData'), pi = join(dir, 'providers');
-let win, store, local, starting, closing, loginChild, changing;
+let win, store, local, starting, closing, loginChild, changing, updates, prompting;
+async function offerRestart(next) {
+  if (closing || prompting || !next || !win || win.isDestroyed()) return;
+  prompting = true;
+  try {
+    const de = (await handle('sidebar',{appearance:true})).language;
+    const german = de === 'de' || (!de || de === 'system') && app.getLocale().startsWith('de');
+    const { response } = await dialog.showMessageBox(win,{type:'info', title:'Hayate Desktop',
+      message:german ? `Version ${next} wurde geladen. Jetzt neu starten?` : `Version ${next} was downloaded. Restart now?`,
+      detail:german ? 'Aktive lokale Aufgaben werden beim Neustart unterbrochen.' : 'Restarting will interrupt active local tasks.',
+      buttons:german ? ['Neu starten','Später'] : ['Restart','Later'],defaultId:1,cancelId:1});
+    if (response !== 0 || closing || updates.status().next !== next) return;
+    const image = await updates.install();
+    app.relaunch({execPath:image,args:process.argv.slice(1)}); app.quit();
+  } catch(e) { dialog.showErrorBox('Hayate Update',e.message); } finally { prompting=false; }
+}
 const connections = new Map();
 const boot = async () => {
   const env = await store.environment();
@@ -82,6 +98,10 @@ async function remote(url, credentials) {
   return origin;
 }
 async function handle(action, value) {
+  if (action === 'update-status') return updates.status();
+  if (action === 'update-source') return updates.configure(value);
+  if (action === 'update-check') return updates.check();
+  if (action === 'update-restart') return offerRestart(updates.status().next);
   if (action === 'quit') { setImmediate(() => app.quit()); return; }
   if (action === 'speech-ready') return available();
   if (action === 'transcribe') return transcribe(value, connections.get(value.source));
@@ -178,5 +198,11 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionCheckHandler((wc, permission, origin, details) => wc === win.webContents && permission === 'media' && details.mediaType === 'audio' && ['hayate-ui://desktop','hayate-ui://desktop/'].includes(origin));
   win.webContents.session.setPermissionRequestHandler((wc, permission, done, details) => done(wc === win.webContents && permission === 'media' && details.isMainFrame && details.requestingUrl === file && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio'));
+  const image = app.isPackaged && process.platform === 'linux' ? process.env.APPIMAGE : undefined;
+  updates = await updater({ dir, image, version:app.getVersion(), vault:safeStorage, notify:next => setImmediate(()=>offerRestart(next)) });
   await win.loadURL(file);
+  if (image) {
+    const check = () => { if (!closing) void updates.check().catch(() => console.warn('Automatic update check failed')); };
+    setTimeout(check, 8000).unref(); setInterval(check, 6*3600000).unref();
+  }
 }).catch(error => { if (!closing) dialog.showErrorBox('Hayate', error.message); app.quit(); });

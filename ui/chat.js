@@ -279,7 +279,7 @@ async function scan() {
   }
 }
 const methods = ['near','account','gateway'];
-const pages = ['general','appearance','speech','archive','providers','server','skills','mcp',...methods];
+const pages = ['general','appearance','speech','updates','archive','providers','server','skills','mcp',...methods];
 const scheme = matchMedia('(prefers-color-scheme: dark)');
 let appearance = {}, saving = Promise.resolve();
 const labels = ['Grün','Blau','Grau','Rot','Violett','Sand','Schiefer','Rose'];
@@ -397,8 +397,34 @@ function show(id, title) {
   if (pages.includes(id)) $(id).open = true;
   focusStep();
 }
+const github = 'https://github.com/hayate-agent/desktop';
+function showUpdate(info) {
+  const state = {idle:'Automatische Prüfung beim Start und alle sechs Stunden',checking:'Suche läuft …',current:'Aktuell',downloading:'Download läuft …',ready:'Neustart möglich',error:'Prüfung fehlgeschlagen',unsupported:'AppImage erforderlich'};
+  $('updateStatus').textContent = `Hayate ${info.version} · ${t(info.enabled ? state[info.state] || info.state : state.unsupported)} ${info.next || ''}`;
+  $('restartUpdate').hidden = !info.next;
+}
+$('channel').onchange = () => { $('customRepo').hidden = $('channel').value === 'github'; $('accessToken').value = ''; };
+$('repo').oninput = () => { $('accessToken').value = ''; $('accessToken').placeholder = 'Access token'; };
+$('restartUpdate').onclick = guard(() => call('update-restart'));
+$('checkUpdates').onclick = guard(async () => {
+  $('checkUpdates').disabled = true;
+  try {
+    const custom = $('channel').value === 'custom';
+    const next = {url:custom ? $('repo').value.trim() : github, token:custom ? $('accessToken').value : '', remove:!custom || $('forget').checked};
+    $('accessToken').value = ''; $('forget').checked = false;
+    await call('update-source', next); $('feedback').textContent = ''; $('updateStatus').textContent = t('Suche läuft …');
+    showUpdate(await call('update-check'));
+  } catch(e) { showUpdate(await call('update-status')); throw e; } finally { $('checkUpdates').disabled = false; }
+});
 async function go(id) {
   show(id); const token = attempt;
+  $('accessToken').value = '';
+  if (id === 'updates') {
+    const info = await call('update-status');
+    $('channel').value = info.url === github ? 'github' : 'custom'; $('channel').onchange();
+    $('repo').value = info.url === github ? '' : info.url; $('forget').checked = false;
+    $('accessToken').placeholder = info.hasKey ? '••••••••' : 'Access token'; showUpdate(info);
+  }
   if (id === 'providers') {
     $('profiles').replaceChildren();
     for (const p of sources.profiles) {
@@ -435,7 +461,7 @@ async function go(id) {
 }
 function buildMenu() {
   $('menu').replaceChildren();
-  for (const [heading, ids] of [['Anwendung',['general','appearance','speech']],['Agenten',['providers','server','archive']],['Erweiterungen',['skills','mcp']]]) {
+  for (const [heading, ids] of [['Anwendung',['general','appearance','speech','updates']],['Agenten',['providers','server','archive']],['Erweiterungen',['skills','mcp']]]) {
     const items = ids.filter(id => id === 'providers' ? sources.local : ['skills','mcp','archive'].includes(id) ? !!agent : true);
     if (!items.length) continue;
     const label = document.createElement('small'); label.textContent = t(heading); $('menu').append(label);
@@ -478,7 +504,7 @@ $('connect').onclick = guard(async () => {
 });
 $('quit').onclick = () => { if (!busy || confirm(t('Lokale Arbeit kann unterbrochen werden. Hayate beenden?'))) call('quit'); };
 $('settings').onclick = guard(settings); $('setup').onclick = guard(() => settings(sources.local ? 'providers' : 'server')); $('scan').onclick = guard(scan);
-$('close').onclick = () => modal.close(); modal.onclose = () => { cancelMcp(); attempt++; step = null; $('key').value = $('pass').value = $('code').value = ''; $('challenge').replaceChildren(); void call('cancel'); };
+$('close').onclick = () => modal.close(); modal.onclose = () => { $('accessToken').value = ''; cancelMcp(); attempt++; step = null; $('key').value = $('pass').value = $('code').value = ''; $('challenge').replaceChildren(); void call('cancel'); };
 $('send').onclick = guard(send); $('model').onchange = () => { preferred = $('model').value; };
 $('text').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !busy && (appearance.sendKey !== 'ctrl' || event.ctrlKey || event.metaKey)) { event.preventDefault(); $('send').click(); } };
 $('new').onclick = $('project').onchange = guard(async () => { reset(); renderList(); await models(); $('text').focus(); });
