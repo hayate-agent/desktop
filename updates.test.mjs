@@ -16,6 +16,16 @@ test('locked release identities and strict upgrades',()=>{
   for(const url of ['http://example.org/o/r','https://foo@bar/a/b','https://example.com/o/r?token=key','https://example.com/o/../r'])assert.throws(()=>source(url));
   assert.throws(()=>validate(signed,'0.3.0'));assert.throws(()=>validate({...signed,manifest:{...manifest,size:2}},'0.3.0',publicKeys));
 });
+test('macOS requires trusted DMG before prompt, explicit restart and an unchanged download',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'mac-update-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file='Hayate-0.3.0-arm64.dmg',assets=[{name:file,id:1,size:imageData.length},{name:file+'.sha256',id:2}];
+  let trusted=false,prompts=0,applied=false;
+  const send=async path=>path.endsWith('/latest')?Response.json({tag_name:'v0.3.0',assets}):path.endsWith('/2')?new Response(`${manifest.sha256}  ${file}\n`):new Response(imageData);
+  const u=await updater({dir,image:'/Applications/Hayate.app',version:'0.2.0',mac:true,send,notify:()=>prompts++,verifyMac:async()=>{if(!trusted)throw Error('wrong team');},replaceMac:async(path,app,version)=>{assert.equal(version,'0.3.0');assert.deepEqual(await readFile(path),imageData);applied=true;return app;}});
+  await assert.rejects(u.check(),/wrong team/);assert.equal(prompts,0);trusted=true;
+  assert.equal((await u.check()).state,'ready');assert.equal(prompts,1);assert(!applied);
+  await u.install();assert(applied);
+});
 for(const github of [true,false])test(`${github?'GitHub':'Forgejo'} signed download, deferred restart, rollback copy and tamper rejection`,async t=>{
   const dir=await mkdtemp(join(tmpdir(),'hayate-update-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const image=join(dir,'Hayate.AppImage');await writeFile(image,'old');

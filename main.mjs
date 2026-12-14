@@ -198,8 +198,9 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionCheckHandler((wc, permission, origin, details) => wc === win.webContents && permission === 'media' && details.mediaType === 'audio' && ['hayate-ui://desktop','hayate-ui://desktop/'].includes(origin));
   win.webContents.session.setPermissionRequestHandler((wc, permission, done, details) => done(wc === win.webContents && permission === 'media' && details.isMainFrame && details.requestingUrl === file && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio'));
-  const image = app.isPackaged && process.platform === 'linux' ? process.env.APPIMAGE : undefined;
-  updates = await updater({ dir, image, version:app.getVersion(), vault:safeStorage, notify:next => setImmediate(()=>offerRestart(next)) });
+  const mac = app.isPackaged && process.platform === 'darwin' && process.arch === 'arm64';
+  const image = mac ? join(process.resourcesPath,'../..') : app.isPackaged && process.platform === 'linux' ? process.env.APPIMAGE : undefined;
+  updates = await updater({ dir, image, mac, version:app.getVersion(), vault:safeStorage, notify:next => setImmediate(()=>offerRestart(next)) });
   await win.loadURL(file);
   if (image) {
     const check = () => { if (!closing) void updates.check().catch(() => console.warn('Automatic update check failed')); };

@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { readFile, writeFile, rename, rm, stat, link, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { verifyDMG, installMac } from './mac-update.mjs';
 
 export const defaults = 'https://github.com/hayate-agent/desktop';
 const keys = ['MCowBQYDK2VwAyEAT64u7MfwgZVTowFmsRQjEoLFY/oqM5jQCjnKOZsjZ94=', 'MCowBQYDK2VwAyEAc2m5B/KparurrL9Y5GdBW53+PUnx9+hU33jm5U9dPN4='];
@@ -39,7 +40,7 @@ async function smallJson(r) {
   for await (const chunk of r.body) { if ((size+=chunk.length)>1024*1024) throw Error('Excess release metadata'); chunks.push(chunk); }
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-export async function updater({dir,image,version,vault,notify,send=fetch,publicKeys=keys}) {
+export async function updater({dir,image,version,vault,notify,send=fetch,publicKeys=keys,mac=false,verifyMac=verifyDMG,replaceMac=installMac}) {
   const path=join(dir,'updates.json');
   let config=await readFile(path,'utf8').then(JSON.parse).catch(e=>{if(e.code!=='ENOENT')throw e;return {url:defaults};});
   let pending,task,state='idle',lastPrompt;
@@ -81,19 +82,31 @@ export async function updater({dir,image,version,vault,notify,send=fetch,publicK
       if(target.origin!==new URL(src.url).origin || target.username || target.password || !target.href.startsWith(src.url+'/releases/download/'))throw Error('Unexpected asset URL');
       return target.href;
     };
-    const data=await smallJson(await get(asset('update.json'),true));
-    const m=validate(data,next,publicKeys);
     if(!image){state='unsupported';return;}
-    const ready=image+'.update-'+m.sha256;
+    const file=mac?`Hayate-${next}-arm64.dmg`:name;
+    let data,m;
+    if(mac){
+      const entry=release.assets.find(a=>a.name===file);
+      if(!entry){state='current';return;}
+      if(!Number.isSafeInteger(entry.size)||entry.size<=0||entry.size>1073741824)throw Error('Invalid DMG size');
+      const checksum=await get(asset(file+'.sha256'),true);
+      const chunks=[];let total=0;
+      for await(const b of checksum.body){if((total+=b.length)>512)throw Error('Invalid checksum');chunks.push(b);}
+      const line=Buffer.concat(chunks).toString().trim();const sha256=line.slice(0,64);
+      if(!/^[a-f0-9]{64}$/.test(sha256)||line!==`${sha256}  ${file}`)throw Error('Invalid checksum');
+      m={name:file,version:next,size:entry.size,sha256}; data={manifest:m};
+    } else {data=await smallJson(await get(asset('update.json'),true));m=validate(data,next,publicKeys);}
+    const ready=mac?join(dir,`update-${m.sha256}.dmg`):image+'.update-'+m.sha256;
     if(!await matches(ready,m)) {
       state='downloading'; const temp=ready+'.'+randomUUID();
       try {
-        const response=await get(asset(name),true);
+        const response=await get(asset(file),true);
         await pipeline(response.body,async function* (stream) {let size=0;for await(const chunk of stream){if((size+=chunk.length)>m.size)throw Error('Oversize update');yield chunk;}},createWriteStream(temp,{flags:'wx',mode:0o600}));
         if(!await matches(temp,m))throw Error('Update checksum mismatch');
         await rename(temp,ready);
       } finally { await rm(temp,{force:true}); }
     }
+    if(mac)await verifyMac(ready);
     pending={...data,ready};state='ready';
     if(lastPrompt!==m.sha256){lastPrompt=m.sha256;notify(next);}
   }
@@ -104,8 +117,9 @@ export async function updater({dir,image,version,vault,notify,send=fetch,publicK
   async function install(){
     if(task)await task;
     if(!pending || !image)throw Error('No update staged');
-    const m=validate(pending,pending.manifest.version,publicKeys);
+    const m=mac?pending.manifest:validate(pending,pending.manifest.version,publicKeys);
     if(!newer(m.version,version)||!await matches(pending.ready,m))throw Error('Staged update invalid');
+    if(mac){const path=await replaceMac(pending.ready,image,m.version);pending=undefined;state='installed';return path;}
     const backup=image+'.previous',tmp=backup+'.'+randomUUID();
     await chmod(pending.ready,0o755); await link(image,tmp);
     try { await rename(tmp,backup); await rename(pending.ready,image); } finally { await rm(tmp,{force:true}); }

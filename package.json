@@ -1,11 +1,12 @@
 {
   "name": "hayate-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
-    "pack:linux": "node pack-linux.mjs"
+    "pack:linux": "node pack-linux.mjs",
+    "pack:mac": "node pack-linux.mjs --mac"
   },
   "devDependencies": {
     "electron": "45.7.0"
