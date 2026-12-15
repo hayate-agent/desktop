@@ -42,11 +42,18 @@ try {
   const base = ['package.json', 'package-lock.json', 'LICENSE'];
   const core = await snapshot('core', [...base, 'src', 'scripts', 'third_party', 'plugins.lock.json', 'plugin-assets.lock.json', 'tsconfig.json']);
   const web = await snapshot('webui', [...base, 'dashboard', 'scripts']);
+  // Older pinned WebUI snapshots predate the dashboard's pricing import.
+  const pricing = 'pi-adapter/project-pricing.mjs';
+  const available = await stat(join(source, 'webui', pricing)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (available) await snapshot('webui', [pricing]);
   npm(web, 'ci', '--allow-remote=root', '--ignore-scripts', '--no-audit', '--no-fund');
   npm(web, 'run', 'build');
   const keep = ['mermaid.html', 'chat-renderer.js', 'chat-renderer.js.LEGAL.txt', 'dashboard.js', 'components.css', 'chat-output.css', 'app-sandbox', 'app-sandbox.html'];
   for (const name of await readdir(join(web, 'dist/public'))) if (!keep.includes(name)) await rm(join(web, 'dist/public', name), { recursive: true });
   await Promise.all(['scripts','node_modules','dashboard'].map(name => rm(join(web, name), { recursive: true })));
+  await rm(join(web, 'pi-adapter'), { recursive: true, force: true });
   await snapshot('webui', ['dashboard/public/icon-512.png']);
   await snapshot('desktop', ['main.mjs', 'runtime.mjs', 'providers.mjs', 'login.mjs', 'speech.mjs', 'updates.mjs', 'mac-update.mjs', 'ui', 'LICENSE']);
   await cp(join(here, 'node_modules/@hayate-agent/sdk'), join(app, 'node_modules/@hayate-agent/sdk'), { recursive: true });

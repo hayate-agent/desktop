@@ -40,10 +40,14 @@ async function sendText(text) {
   await request('messages', { action:'send', streamId:stream, id:crypto.randomUUID(), text });
   if (generation === version) await refresh();
 }
-const rail = inspector({ request, button, stage:output.stage, stop: () => request('messages', { action:'stop', streamId:stream }), sendText });
+let controlRef;
+const boundTurn = () => features.includes('run-control-v1') || features.includes('generation-control-v1');
+const stop = () => request('messages', { action:'stop', streamId:stream, ...(boundTurn() ? {controlRef} : {}) });
+const rail = inspector({ request, button, stage:output.stage, stop, sendText });
 const speech = dictation({ call, say, source:() => source, save:saveAppearance, settings:() => appearance });
 let features = [];
 function reset() {
+  controlRef = undefined; $('queue').hidden = $('steer').hidden = true;
   endDrag(); speech.reset(); rail.reset(); generation++; clearTimeout(polling); stream = pending = undefined; busy = false; $('model').replaceChildren();
   main.classList.remove('chat'); output.clear(); $('text').value = ''; $('status').textContent = ''; $('send').textContent = '↑';
 }
@@ -227,34 +231,44 @@ async function refresh() {
     const chat = await request('messages', { action: 'read', streamId: stream });
     if (version !== generation) return;
     output.update(chat, { agentId: JSON.stringify([source, agent]), streamId: stream });
+    controlRef = chat.controlRef;
+    $('queue').hidden = $('steer').hidden = !chat.busy || !features.includes('turn-control-v1') || (boundTurn() && !controlRef);
+    const listed = streams.find(s => s.id === stream);
+    if (listed && /^(new chat|neuer chat|untitled|hermes session)?$/i.test(listed.title?.trim() || '')) {
+      const first = chat.messages?.find(m => m.role === 'user' && m.text?.trim());
+      if (first) { listed.title = first.text.trim().replace(/\s+/g,' ').slice(0,68); renderList(); }
+    }
     rail.update(chat, stream, features);
     busy = !!chat.busy; $('send').textContent = busy ? '■' : '↑'; $('send').ariaLabel = t(busy ? 'Stoppen' : 'Senden');
     if (!pending) $('status').textContent = busy ? t('Hayate arbeitet …') : '';
   } catch (e) { if (version === generation) $('status').textContent = e.message; }
   finally { if (version === generation) polling = setTimeout(refresh, busy ? 1000 : 4000); }
 }
-async function send() {
+async function send(mode) {
   if (sending || !agent || $('model').disabled) return;
-  if (busy) { await request('messages', { action: 'stop', streamId: stream }); return; }
+  if (mode && (!busy || $('queue').hidden)) return;
+  if (busy && !mode) { await stop(); return; }
   const text = $('text').value.trim(), model = $('model').value, thinking = $('thinking').value;
   if (!text) return;
   if (!model && source === 'local' && agent === 'local' && !/^\/(?:mcp|skills|reload-skills)(?:\s|$)/.test(text)) return settings('providers');
   sending = true;
-  const controls = ['agent','model','project','new','settings','setup','text','send'].map($);
+  const controls = ['agent','model','project','new','settings','setup','text','send','queue','steer'].map($);
   controls.forEach(c => c.disabled = true);
   try {
-    if (pending?.text !== text) pending = { text, id: crypto.randomUUID(), create: crypto.randomUUID() };
+    if (pending?.text !== text || pending.mode !== mode) pending = { text, mode, controlRef, id: crypto.randomUUID(), create: crypto.randomUUID() };
     say('Verbindung zum Agenten …');
     if (!stream) {
       const created = await request('streams', { action: 'create', projectId: $('project').value || null, title: text.slice(0, 68), idempotencyKey: pending.create });
       stream = created.id; $('view').value = 'active'; $('search').value = ''; streams.unshift(created); main.classList.add('chat'); renderList();
     }
-    if (model && !/^\/(?:mcp|skills|reload-skills)(?:\s|$)/.test(text) && (source === 'local' && agent === 'local' || preferred === model || thinking) && pending.applied !== model+':'+thinking) {
+    if (!mode && model && !/^\/(?:mcp|skills|reload-skills)(?:\s|$)/.test(text) && (source === 'local' && agent === 'local' || preferred === model || thinking) && pending.applied !== model+':'+thinking) {
       const choice = await request('messages', { action: 'model', streamId: stream, model, ...(thinking ? { thinking } : {}) });
-      if (choice.current?.model !== model) throw Error('Modellwahl nicht bestätigt. Nachricht nicht gesendet.');
+      if (choice.refused || choice.current?.model !== model || (thinking && choice.current.thinking !== thinking)) throw Error('Modellwahl nicht bestätigt. Nachricht nicht gesendet.');
       pending.applied = model+':'+thinking;
     }
-    await request('messages', { action: 'send', streamId: stream, id: pending.id, text });
+    const intent = mode ? { mode, ...(boundTurn() ? {controlRef: pending.controlRef} : {}) } : {};
+    const sent = await request('messages', { action: 'send', streamId: stream, id: pending.id, text, ...intent });
+    if (sent?.refused) { pending = undefined; throw Error(t('Nachricht abgelehnt. Entwurf erhalten.')); }
     const current = streams.find(s => s.id === stream); if (current) current.updatedAt = Date.now(); renderList();
     pending = undefined; $('text').value = ''; await refresh();
   } finally { sending = false; controls.forEach(c => c.disabled = false); $('text').focus(); }
@@ -505,7 +519,9 @@ $('connect').onclick = guard(async () => {
 $('quit').onclick = () => { if (!busy || confirm(t('Lokale Arbeit kann unterbrochen werden. Hayate beenden?'))) call('quit'); };
 $('settings').onclick = guard(settings); $('setup').onclick = guard(() => settings(sources.local ? 'providers' : 'server')); $('scan').onclick = guard(scan);
 $('close').onclick = () => modal.close(); modal.onclose = () => { $('accessToken').value = ''; cancelMcp(); attempt++; step = null; $('key').value = $('pass').value = $('code').value = ''; $('challenge').replaceChildren(); void call('cancel'); };
-$('send').onclick = guard(send); $('model').onchange = () => { preferred = $('model').value; };
+$('queue').onclick = guard(() => send('followUp'));
+$('steer').onclick = guard(() => send('steer'));
+$('send').onclick = guard(() => send()); $('model').onchange = () => { preferred = $('model').value; };
 $('text').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !busy && (appearance.sendKey !== 'ctrl' || event.ctrlKey || event.metaKey)) { event.preventDefault(); $('send').click(); } };
 $('new').onclick = $('project').onchange = guard(async () => { reset(); renderList(); await models(); $('text').focus(); });
 $('search').oninput = renderList; $('agent').onchange = guard(async () => { preferred = null; await selectAgent(); });
